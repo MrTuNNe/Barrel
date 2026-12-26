@@ -497,6 +497,62 @@ cmd_recent() {
   fi
 }
 
+# ---------------------------------------------------------------- stuck programs
+# Some games hang while starting: the main thread waits forever while another one hits the same
+# error again and again. No window shows up, but the process keeps a CPU core busy (heat, battery)
+# until the Mac restarts. Barrel watches for that and stops them.
+
+WATCH_SECONDS=${BARREL_WATCH_SECONDS:-60}   # time between two checks (the tests use a shorter one)
+STUCK_CHECKS=5                              # checks in a row that must look stuck before stopping
+
+# wine_pids: every running Wine process of Barrel's engines, found by the Wine library they load
+# (Wine changes its process names, so those can't be trusted)
+wine_pids() {
+  local libs=( "$DATA"/engines/*/lib/wine/x86_64-unix/ntdll.so(N) )
+  (( $#libs )) || return 0   # without a file, lsof would list every process on the Mac
+  lsof -t $libs 2>/dev/null || true
+}
+
+# cpu_times <pid>: CPU time used so far, in 1/100 s: "<main thread> <system> <user>"
+cpu_times() {
+  # ps -M prints one line per thread. The first is the main thread, and has three more columns.
+  ps -M -p "$1" 2>/dev/null | awk '
+    function hundredths(t,  part) { split(t, part, ":"); return int((part[1] * 60 + part[2]) * 100 + 0.5) }
+    NR == 2 { sys = hundredths($7); user = hundredths($8); main = sys + user }
+    NR > 2  { sys += hundredths($5); user += hundredths($6) }
+    END     { print main + 0, sys + 0, user + 0 }'
+}
+
+# looks_stuck <times before> <times now>: a full core busy, mostly inside macOS (handling the error),
+# while the main thread did nothing. Programs doing real work spend their time in their own code.
+looks_stuck() {
+  local before=( ${=1} ) now=( ${=2} )
+  local main=$(( now[1] - before[1] )) sys=$(( now[2] - before[2] )) user=$(( now[3] - before[3] ))
+  (( main == 0 && sys > user && sys + user >= WATCH_SECONDS * 90 ))
+}
+
+# watch_stuck <bottle>: runs next to the programs and ends with the last one
+watch_stuck() {
+  local pid now pids
+  local -A before strikes
+  while sleep "$WATCH_SECONDS"; do
+    pids=( $(wine_pids) )
+    (( $#pids )) || return 0
+    for pid in $pids; do
+      now=$(cpu_times "$pid")
+      if [[ -n ${before[$pid]:-} ]] && looks_stuck "${before[$pid]}" "$now"; then
+        strikes[$pid]=$(( ${strikes[$pid]:-0} + 1 ))
+      else
+        strikes[$pid]=0
+      fi
+      before[$pid]=$now
+      (( strikes[$pid] < STUCK_CHECKS )) && continue
+      # A stuck program ignores polite requests, so go straight to -9.
+      kill -9 "$pid" 2>/dev/null && print -r -- "barrel: stopped a stuck program (process $pid)" >> "$1/barrel.log"
+    done
+  done
+}
+
 cmd_run() {
   local b f exe bits=64
   f=${2:?Usage: barrel run <bottle> <file.exe> [args]}
@@ -525,6 +581,7 @@ cmd_run() {
   [[ $native == electron ]] && run_electron "${exe:h}" "$@"
   wine_env "$b" $bits
   install_fonts "$b"
+  watch_stuck "$b" </dev/null >/dev/null 2>&1 &!
   case ${f:e:l} in
     msi)     exec "$WINE" msiexec /i "$f" "$@" ;;
     bat|cmd) exec "$WINE" cmd /c "$f" "$@" ;;

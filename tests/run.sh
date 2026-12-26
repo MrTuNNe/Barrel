@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Runs gfxtest for every renderer, API and bitness in a throwaway bottle; prints a result table.
+# Checks fonts, stuck programs, then gfxtest for every renderer, API and bitness in a throwaway bottle;
+# prints a result table.
 # Usage: tests/run.sh [path/to/barrel]
 set -uo pipefail
 here=${0:A:h}
@@ -19,8 +20,21 @@ run_one() {
   rm -f "$out"
 }
 
+# still_running <mode>: starts stucktest.exe, checking for stuck programs every 2 s instead of every
+# minute, and tells whether it's still running after 25 s
+still_running() {
+  BARREL_WATCH_SECONDS=2 $barrel run $bottle "$here/stucktest.exe" $1 >/dev/null 2>&1 & local pid=$!
+  sleep 25
+  kill -0 $pid 2>/dev/null; local found=$?
+  $barrel kill $bottle >/dev/null 2>&1
+  return $found
+}
+
 failed=0
 if $barrel run $bottle "$here/fonttest.exe" 2>/dev/null | grep FAIL; then failed=1; else print "fonts     fonttest.exe   OK all Windows fonts found"; fi
+if still_running hang; then print "stuck     stucktest.exe  FAIL a stuck program was left running"; failed=1
+elif still_running busy; then print "stuck     stucktest.exe  OK stuck program stopped, busy one left alone"
+else print "stuck     stucktest.exe  FAIL a busy program was stopped"; failed=1; fi
 for r in d3dmetal dxmt dxvk wined3d; do
   $barrel set $bottle renderer $r >/dev/null
   for t in "gfxtest64.exe d3d12" "gfxtest64.exe d3d11" "gfxtest32.exe d3d11" "gfxtest64.exe d3d9" "gfxtest32.exe d3d9"; do

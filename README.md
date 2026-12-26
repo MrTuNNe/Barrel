@@ -64,6 +64,10 @@ You can also open Windows programs straight from Finder. macOS flags downloaded 
 
 **Recent** lists what you launched lately with the renderer and HUD setting it ran with. ▶ runs it again with those settings. Barrel checks the file before every launch. If it's gone, or a shortcut's program was uninstalled, the entry says so and offers **Remove**. If you reinstall the program or plug the drive back in, it works again.
 
+### Stuck programs
+
+Some games hang while starting. No window shows up, but the process stays behind and keeps a CPU core busy, which heats the Mac and drains the battery until a restart. While a program started from `barrel run` or the app is running, Barrel checks once a minute for processes like that: the main thread does nothing, and a full core goes into macOS handling the same error over and over. After about five minutes in that state it stops the process and writes a line to the bottle's `barrel.log`. Programs that are busy with real work are left alone. **Stop All** still stops everything in a bottle right away.
+
 ### Updates
 
 The app checks GitHub once a day, and from **Barrel › Check for Barrel Updates…**. When a newer `vX.Y.Z` release is out, it offers to download it. To publish a version, push a tag; `.github/workflows/app.yml` builds the app and creates the release:
@@ -113,12 +117,13 @@ Many engines, Unity among them, read font files straight from `C:\windows\Fonts`
 
 ## Tests
 
-`tests/run.sh` checks the fonts, then every renderer combination. It draws a triangle off-screen with Direct3D 9, 11 and 12, in 32-bit and 64-bit (`tests/gfxtest.cpp`), and checks the pixel colour. To build the test programs you need [llvm-mingw](https://github.com/mstorsjo/llvm-mingw):
+`tests/run.sh` checks the fonts, then that a stuck program gets stopped (`tests/stucktest.cpp`), then every renderer combination. It draws a triangle off-screen with Direct3D 9, 11 and 12, in 32-bit and 64-bit (`tests/gfxtest.cpp`), and checks the pixel colour. To build the test programs you need [llvm-mingw](https://github.com/mstorsjo/llvm-mingw):
 
 ```bash
 x86_64-w64-mingw32-clang++ -O1 -o tests/gfxtest64.exe tests/gfxtest.cpp -static -ld3d9 -ld3d11 -ld3d12 -ldxgi -ld3dcompiler -luuid
 i686-w64-mingw32-clang++ -O1 -o tests/gfxtest32.exe tests/gfxtest.cpp -static -ld3d9 -ld3d11 -ld3d12 -ldxgi -ld3dcompiler -luuid
 x86_64-w64-mingw32-clang++ -O1 -o tests/fonttest.exe tests/fonttest.cpp -static -lgdi32
+x86_64-w64-mingw32-clang++ -O1 -o tests/stucktest.exe tests/stucktest.cpp -static
 ```
 
 ## Where files live
